@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path"
 	"strings"
+	"time"
 
 	"github.com/pkg/errors"
 	"github.com/vishen/go-chromecast/cast"
@@ -47,15 +48,10 @@ func (a *Application) subtitlesTracks() ([]cast.MediaTrack, error) {
 		if _, err := os.Stat(a.subtitles); err != nil {
 			return nil, errors.Wrapf(err, "unable to find subtitles %q", a.subtitles)
 		}
-		// Convert them now, and not when the chromecast asks for them, so
-		// that any problem with them is an error and not a video without
-		// subtitles.
 		if !isWebVTT(a.subtitles) {
-			webvtt, err := convertToWebVTT(a.subtitles, a.subtitlesTrack)
-			if err != nil {
+			if err := a.startConvertingSubtitles(); err != nil {
 				return nil, err
 			}
-			a.subtitlesWebVTT = webvtt
 		}
 		localIP, err := a.getLocalIP()
 		if err != nil {
@@ -75,6 +71,37 @@ func (a *Application) subtitlesTracks() ([]cast.MediaTrack, error) {
 		TrackContentId:   url,
 		TrackContentType: "text/vtt",
 	}}, nil
+}
+
+// subtitlesConversionWait is how long the media waits for the subtitles to
+// be converted before it is loaded anyway.
+var subtitlesConversionWait = time.Second
+
+// startConvertingSubtitles converts the subtitles to WebVTT in the
+// background. Subtitles that are embedded in a video are spread all over
+// it, so ffmpeg has to read the whole file, which can take half a minute
+// for a big video on a hard disk. The media doesn't wait for that: it waits
+// a little, so that a problem that shows up straight away (no such track,
+// not a subtitles file) is still an error, and then it is loaded while the
+// conversion goes on. The chromecast gets the subtitles once they are ready.
+func (a *Application) startConvertingSubtitles() error {
+	ready := make(chan struct{})
+	a.subtitlesReady = ready
+	go func() {
+		defer close(ready)
+		a.subtitlesWebVTT, a.subtitlesErr = convertToWebVTT(a.subtitles, a.subtitlesTrack)
+		if a.subtitlesErr != nil {
+			a.log("%v", a.subtitlesErr)
+		}
+	}()
+
+	select {
+	case <-ready:
+		return a.subtitlesErr
+	case <-time.After(subtitlesConversionWait):
+		a.log("still converting the subtitles, loading the media without waiting for them")
+		return nil
+	}
 }
 
 // subtitlesTextTrackStyle is how the subtitles are shown: white text with a
@@ -106,7 +133,24 @@ func (a *Application) serveSubtitles(w http.ResponseWriter, r *http.Request) {
 		http.ServeFile(w, r, a.subtitles)
 		return
 	}
-	w.Write(a.subtitlesWebVTT)
+
+	// They may still be being converted
+	if a.subtitlesReady != nil {
+		select {
+		case <-a.subtitlesReady:
+		case <-r.Context().Done():
+			return
+		}
+	}
+	if a.subtitlesErr != nil {
+		http.Error(w, a.subtitlesErr.Error(), http.StatusInternalServerError)
+		return
+	}
+	if _, err := w.Write(a.subtitlesWebVTT); err != nil {
+		a.log("unable to send the subtitles: %v", err)
+		return
+	}
+	a.log("sent the subtitles")
 }
 
 // isWebVTT returns whether a subtitles file is already WebVTT.

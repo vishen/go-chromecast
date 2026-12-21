@@ -136,6 +136,9 @@ type Application struct {
 	subtitles       string
 	subtitlesTrack  int
 	subtitlesWebVTT []byte
+	// Closed once subtitlesWebVTT (or subtitlesErr) is set
+	subtitlesReady chan struct{}
+	subtitlesErr   error
 
 	playedItems   map[string]PlayedItem
 	cacheDisabled bool
