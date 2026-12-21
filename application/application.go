@@ -290,6 +290,25 @@ func (a *Application) MediaFinished() {
 	a.mediaFinished <- true
 }
 
+// mediaFinished reports whether a media status means that the media this
+// instance is playing has finished.
+func mediaFinished(status cast.Media) bool {
+	switch status.IdleReason {
+	case "FINISHED":
+		// The LoadingItemId is only set when there is a playlist and there
+		// is an item being loaded to play next.
+		return status.LoadingItemId == 0
+	case "INTERRUPTED":
+		// This can happen when we go "next" in a playlist when it is
+		// playing the last track. It is also what the device sends about
+		// the media that was playing when we load a new one: then the new
+		// media is in the extended status, still loading, and nothing has
+		// finished.
+		return status.Media.ContentId == "" && status.ExtendedStatus.PlayerState != "LOADING"
+	}
+	return false
+}
+
 func (a *Application) recvMessages() {
 	for msg := range a.conn.MsgChan() {
 		requestID, err := jsonparser.GetInt([]byte(*msg.PayloadUtf8), "requestId")
@@ -315,13 +334,7 @@ func (a *Application) recvMessages() {
 			resp := cast.MediaStatusResponse{}
 			if err := json.Unmarshal(messageBytes, &resp); err == nil {
 				for _, status := range resp.Status {
-					// The LoadingItemId is only set when there is a playlist and there
-					// is an item being loaded to play next.
-					if status.IdleReason == "FINISHED" && status.LoadingItemId == 0 {
-						a.MediaFinished()
-					} else if status.IdleReason == "INTERRUPTED" && status.Media.ContentId == "" {
-						// This can happen when we go "next" in a playlist when it
-						// is playing the last track.
+					if mediaFinished(status) {
 						a.MediaFinished()
 					}
 				}
