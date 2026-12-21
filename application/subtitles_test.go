@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -100,4 +101,45 @@ func TestConvertToWebVTT(t *testing.T) {
 
 	_, err = convertToWebVTT(file("broken.srt", "this isn't a subtitles file"), 1)
 	require.Error(t, err)
+}
+
+func TestSubtitlesConvertedInTheBackground(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("ffmpeg is not installed")
+	}
+	srt := filepath.Join(t.TempDir(), "subtitles.srt")
+	require.NoError(t, os.WriteFile(srt, []byte(testSrt), 0o600))
+
+	serve := func(a *Application) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		a.serveSubtitles(w, httptest.NewRequest(http.MethodGet, subtitlesPath, nil))
+		return w
+	}
+
+	t.Run("an error that shows up straight away is returned", func(t *testing.T) {
+		a := &Application{subtitles: srt, subtitlesTrack: 2}
+		require.Error(t, a.startConvertingSubtitles())
+	})
+
+	t.Run("the media doesn't wait for a slow conversion", func(t *testing.T) {
+		defer func(wait time.Duration) { subtitlesConversionWait = wait }(subtitlesConversionWait)
+		subtitlesConversionWait = 0
+
+		a := &Application{subtitles: srt, subtitlesTrack: 1}
+		require.NoError(t, a.startConvertingSubtitles())
+
+		// The chromecast gets them once they are ready
+		w := serve(a)
+		require.Equal(t, http.StatusOK, w.Code)
+		require.Contains(t, w.Body.String(), "Hello")
+	})
+
+	t.Run("an error after the media was loaded goes to the chromecast", func(t *testing.T) {
+		defer func(wait time.Duration) { subtitlesConversionWait = wait }(subtitlesConversionWait)
+		subtitlesConversionWait = 0
+
+		a := &Application{subtitles: srt, subtitlesTrack: 2}
+		require.NoError(t, a.startConvertingSubtitles())
+		require.Equal(t, http.StatusInternalServerError, serve(a).Code)
+	})
 }
