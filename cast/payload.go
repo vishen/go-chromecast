@@ -175,6 +175,16 @@ type Media struct {
 	CustomData     CustomData `json:"customData"`
 
 	Media MediaItem `json:"media"`
+
+	// ExtendedStatus is set while a new media is being loaded: it has its
+	// state (LOADING) and the media.
+	ExtendedStatus ExtendedStatus `json:"extendedStatus"`
+}
+
+type ExtendedStatus struct {
+	PlayerState    string    `json:"playerState"`
+	MediaSessionId int       `json:"mediaSessionId"`
+	Media          MediaItem `json:"media"`
 }
 
 type CustomData struct {
