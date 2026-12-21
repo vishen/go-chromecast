@@ -1259,7 +1259,10 @@ func (a *Application) startStreamingServer() error {
 func (a *Application) serveLiveStreaming(w http.ResponseWriter, r *http.Request, filename string) {
 	cmd := exec.Command(
 		"ffmpeg",
-		"-re", // encode at 1x playback speed, to not burn the CPU
+		// No -re: at 1x the chromecast never gets more than a couple of
+		// seconds ahead, and any hiccup leaves it buffering. ffmpeg can go
+		// as fast as the chromecast reads, which stops once it has some
+		// 20 seconds buffered, so the CPU is only busy while it fills.
 		"-i", filename,
 		"-vcodec", "h264",
 		"-acodec", "aac",
